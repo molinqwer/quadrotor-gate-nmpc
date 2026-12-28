@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>动态门 · 测量与预测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1b303c;background:#f5f7f8;font:15px/1.6 "Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1050px;margin:auto;padding:26px 22px}h1{font-size:25px;letter-spacing:.04em;margin:0}p{margin:6px 0;color:#4c6370}
+section{border:1px solid #d9e2e5;border-radius:10px;background:white;margin-top:15px;padding:16px 20px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread{justify-content:space-between}
+button,select{background:#fff;color:#1b303c;border:1px solid #c2d0d6;border-radius:5px;padding:6px 9px;font:inherit;cursor:pointer}
+button:hover{background:#e9f4f3}input{accent-color:#087e74}input[type=range]{width:100%;cursor:pointer}
+svg{display:block;width:100%;touch-action:pan-y;cursor:crosshair;overflow:visible}text{font:13px system-ui;fill:#536977}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);margin:14px 0 8px;gap:10px}
+.grid span{color:#536977;font-size:14px}.grid strong{display:block;color:#1b303c;font-size:20px;font-weight:600}
+#read{color:#076a64;background:#f0f8f7;padding:8px 12px;border-radius:5px}small{color:#53707d}
+@media(max-width:670px){.grid{grid-template-columns:repeat(2,1fr)}main{padding:12px}section{padding:12px}text{font-size:18px}}
+</style>
+<main>
+<h1>门在换向，预测跟上了吗？</h1>
+<p>第二扇门 · 默认正弦运动 · 种子 0 · 50 Hz 采样 · 40 ms 延迟 · 2 cm 噪声标准差 · 5% 丢包</p>
+<section>
+<div class="row spread">
+<label>估计方法 <select id="method"><option value="kf_timestamp">按采样时刻校正的 KF</option><option value="kf_arrival">按到达时刻校正的 KF</option><option value="lowpass">低通后差分</option><option value="difference">直接差分</option></select></label>
+<label>向前预测 <select id="h"><option value="100">0.1 秒</option><option selected value="300">0.3 秒</option><option value="600">0.6 秒</option></select></label>
+<label><input type="checkbox" id="zoom" checked>局部放大</label>
+</div>
+<div class="grid"><span>观测年龄<strong id="age"></strong></span><span>当前估计位置<strong id="pos"></strong></span><span>当前估计速度<strong id="vel"></strong></span><span>未来位置绝对误差<strong id="err"></strong></span></div>
+<div class="row spread"><b>世界系 Y 位置 / m</b><div class="row"><span>━ 真值</span><span style="color:#965f11">● 到达的测量</span><span style="color:#087e74">━ 估计</span><span style="color:#734bba">┄ 向前预测</span></div></div>
+<svg id="y" viewBox="0 0 960 220" role="img" aria-label="门心位置与预测"></svg>
+<b>世界系 Y 速度 / (m/s)</b>
+<svg id="v" viewBox="0 0 960 150" role="img" aria-label="真实速度与估计速度"></svg>
+<div class="row spread"><b id="time"></b><div class="row"><button data-index="190">遮挡前</button><button data-index="209">换向中</button><button data-index="212">重新收到</button><button data-index="217">恢复后</button></div></div>
+<input id="slider" type="range" min="2" max="484" step="1" value="209" aria-label="仿真时间">
+<div id="read"></div>
+<p id="detail"></p>
+</section>
+<p>拖动时间滑块或点击图中任意时刻。浅橙色表示 4.04～4.24 s 的接收空窗，源头在 4.00～4.20 s 遮挡。测量点按到达时间绘制。灰色真值用于事后核对，估计器只读已送达的数据。</p>
+<small>每一帧相隔 20 ms。紫色虚线从当前估计沿匀速模型延伸，末端竖线是预测与未来真值之差。单次示例与多回合统计分别见 trace.csv 和 summary.csv。</small>
+</main>
+<script>
+const rows=/*TRACE*/[], el=id=>document.getElementById(id), slider=el("slider");
+function render(){
+ const h=+el('h').value,k=el('method').value;
+ slider.max=rows.length-1-h/20;
+ const i=Math.min(+slider.value,+slider.max),r=rows[i],t=r.ms/1000,j=i+h/20,y=r[k+'_y'],v=r[k+'_v'],f=y+h*.001*v,real=rows[j].true_y;
+ let a=i;while(a>0&&rows[a].z==="")a--;
+ const z=rows[a],age=r.ms-z.sample_ms;
+ const fmt=(x,n=3)=>x.toFixed(n).replace('-','−');
+ el('time').textContent='当前 '+fmt(t,2)+' s';
+ el('age').textContent=age+' ms';
+ el('pos').textContent=fmt(y)+' m';el('vel').textContent=fmt(v)+' m/s';
+ el('err').textContent=fmt(100*Math.abs(f-real),1)+' cm';
+ el('read').textContent='上次采样 '+fmt(z.sample_ms/1000,2)+' s，测得 '+fmt(z.z)+' m，在 '+fmt(z.ms/1000,2)+' s 收到。到 '+fmt(t+h/1000,2)+' s，预测位置为 '+fmt(f)+' m，实际为 '+fmt(real)+' m。';
+ const sig=r[k+'_s'+h];
+ el('detail').textContent='当前真实速度为 '+fmt(r.true_v)+' m/s。'+(sig!=null?'未来位置预测标准差为 '+fmt(100*sig,1)+' cm。':'')+(r.true_v*v<0?'此时估计速度与真实速度方向相反。':'');
+ const lo=el('zoom').checked?Math.max(0,Math.min(i-58,rows.length-121)):0,hi=el('zoom').checked?lo+120:rows.length-1;
+ for(const field of ['y','v']){
+  const pos=field==='y',svg=el(field),bottom=pos?190:120,X=n=>65+(n-lo)*867/(hi-lo);
+  const data=rows.slice(lo,hi+1),vs=data.flatMap(o=>[o['true_'+field],o[k+'_'+field]]).filter(Number.isFinite);
+  if(pos)vs.push(f,...data.map(o=>o.z).filter(Number.isFinite));
+  const low=Math.min(...vs)-.08,high=Math.max(...vs)+.08,Y=n=>bottom-(n-low)*(bottom-13)/(high-low);
+  let html='';
+  function line(x,y,u,v,c,w=1,d=''){html+='<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'" stroke="'+c+'" stroke-width="'+w+'" stroke-dasharray="'+d+'"/>'}
+  function point(x,y,c,b=4){html+='<circle cx="'+x+'" cy="'+y+'" r="'+b+'" fill="'+c+'"/>'}
+  function label(x,y,s,align){html+='<text x="'+x+'" y="'+y+'" text-anchor="'+align+'">'+s+'</text>'}
+  if(lo<212&&hi>202)html+='<rect x="'+X(Math.max(lo,202))+'" y="13" height="'+(bottom-13)+'" width="'+(X(Math.min(hi,212))-X(Math.max(lo,202)))+'" fill="#fff0d6"/>';
+  for(let g=0;g<=4;g++){const yy=low+(high-low)*g/4;line(65,Y(yy),932,Y(yy),'#e3e9ea');label(56,Y(yy)+4,fmt(yy,2),'end')}
+  for(let g=0;g<=6;g++){const n=lo+(hi-lo)*g/6;label(X(n),bottom+21,fmt(n*.02,2)+'s','middle')}
+  if(!pos&&low<0&&high>0)line(65,Y(0),932,Y(0),'#8b9ca8',1,'3 3');
+  if(pos)data.forEach((o,n)=>{if(o.z!=="")point(X(n+lo),Y(o.z),'#c98321',2.2)});
+  for(const [name,col] of [['true_','#253c4a'],[k+'_','#087e74']]){
+   const vals=data.map((o,n)=>o[name+field]===null?'':X(n+lo)+','+Y(o[name+field]));
+   html+='<polyline points="'+vals.join(' ')+'" stroke="'+col+'" fill="none" stroke-width="2.3"/>';
+   point(X(i),Y(r[name+field]),col)
+  }
+  line(X(i),12,X(i),bottom,'#6b8793',1,'4 3');
+  if(pos){
+    line(X(i),Y(y),X(j),Y(f),'#734bba',2,'6 3');line(X(j),Y(f),X(j),Y(real),'#734bba',1.6);
+    point(X(j),Y(f),'#734bba');point(X(j),Y(real),'#253c4a');
+  }
+  svg.innerHTML=html;
+  svg.onclick=e=>{const box=svg.getBoundingClientRect();slider.value=Math.round(lo+((e.clientX-box.left)*960/box.width-65)*(hi-lo)/867);render()}
+ }
+}
+for(const id of ['slider','method','h','zoom'])el(id).oninput=render;
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{slider.value=b.dataset.index;render()});
+render();
+</script>
+</html>

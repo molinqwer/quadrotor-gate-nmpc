@@ -1,0 +1,11 @@
+mujoco==3.17.0
+numpy==2.5.5
+scipy==1.18.1
+glfw==2.11.1
+pillow==13.0.0
+pybind11==3.0.1
+casadi==3.8.1
+matplotlib==3.11.2
+Cython==3.3.2
+Deprecated==3.0.1
+setuptools==84.2.1
